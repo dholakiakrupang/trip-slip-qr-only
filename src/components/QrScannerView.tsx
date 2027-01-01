@@ -28,9 +28,24 @@ interface QrScannerViewProps {
     source: "geomine_qr" | "manual";
   }) => void;
   onUnauthorized: () => void;
+  quickMode?: boolean;
+  onQuickAdd?: (result: {
+    passNo: string;
+    qrInspection: QrInspectionResult;
+    snapshotDataUrl: string | null;
+  }) => Promise<void>;
+  quickAdding?: boolean;
+  quickStatusMessage?: string | null;
 }
 
-export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps) {
+export function QrScannerView({
+  onQrLocked,
+  onUnauthorized,
+  quickMode = false,
+  onQuickAdd,
+  quickAdding = false,
+  quickStatusMessage = null,
+}: QrScannerViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const analysisCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -47,6 +62,11 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
   const [isFetchingCgm, setIsFetchingCgm] = useState(false);
   const [cgmError, setCgmError] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [quickDetected, setQuickDetected] = useState<{
+    passNo: string;
+    qrInspection: QrInspectionResult;
+    snapshotDataUrl: string | null;
+  } | null>(null);
   const [quality, setQuality] = useState<FrameQualityMetrics>({
     brightness: 120,
     glareRatio: 0,
@@ -85,8 +105,19 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
     (inspection: QrInspectionResult, snapshotDataUrl: string | null) => {
       if (lockedRef.current) return;
       lockedRef.current = true;
-      stopStream();
       triggerSuccessFeedback();
+
+      if (quickMode && inspection.verifiedPassNo && onQuickAdd) {
+        // Keep camera running and show Detect + Add card right inside scanner
+        setQuickDetected({
+          passNo: inspection.verifiedPassNo,
+          qrInspection: inspection,
+          snapshotDataUrl,
+        });
+        return;
+      }
+
+      stopStream();
       onQrLocked({
         passNo: inspection.verifiedPassNo,
         qrInspection: inspection,
@@ -94,8 +125,24 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
         source: inspection.verifiedPassNo ? "geomine_qr" : "manual",
       });
     },
-    [onQrLocked, stopStream]
+    [onQrLocked, onQuickAdd, quickMode, stopStream]
   );
+
+  const resetQuickScan = useCallback(() => {
+    setQuickDetected(null);
+    setCgmLinkDetected(false);
+    setCgmError(null);
+    setScanError(null);
+    seenHintsRef.current.clear();
+    cgmAttemptedUrlsRef.current.clear();
+    lockedRef.current = false;
+  }, []);
+
+  const handleConfirmQuickAdd = useCallback(async () => {
+    if (!quickDetected || !onQuickAdd || quickAdding) return;
+    await onQuickAdd(quickDetected);
+    resetQuickScan();
+  }, [onQuickAdd, quickAdding, quickDetected, resetQuickScan]);
 
   const lookupCgmUrl = useCallback(
     async (url: string, baseInspection: QrInspectionResult) => {
@@ -489,38 +536,160 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
         )}
       </div>
 
-      <div className="camera-controls">
-        <button
-          type="button"
-          className={`ctrl-pill ${torchOn ? "active" : ""}`}
-          disabled={!torchSupported || isFallbackDecoding}
-          onClick={toggleTorch}
-          title={torchSupported ? "Toggle camera flash" : "Torch unavailable"}
-        >
-          <Flashlight size={16} />
-          <span>{torchOn ? "Torch ON" : "Torch"}</span>
-        </button>
+      <div className="camera-controls" style={{ flexDirection: "column", gap: 10 }}>
+        {quickStatusMessage && !quickDetected && (
+          <div
+            style={{
+              width: "100%",
+              background: "rgba(5, 150, 105, 0.92)",
+              color: "#fff",
+              borderRadius: 10,
+              padding: "8px 12px",
+              fontSize: "0.84rem",
+              fontWeight: 700,
+              textAlign: "center",
+            }}
+          >
+            {quickStatusMessage}
+          </div>
+        )}
 
-        <button
-          type="button"
-          className="shutter-btn"
-          disabled={Boolean(cameraError) || isFallbackDecoding}
-          onClick={handleManualSnapScan}
-          aria-label="Scan QR snapshot now"
-          title="Scan QR snapshot now"
-        >
-          <span className="shutter-inner" />
-        </button>
+        {quickMode && quickDetected ? (
+          <div
+            style={{
+              width: "100%",
+              background: "#0F172A",
+              border: "1px solid rgba(52, 211, 153, 0.55)",
+              borderRadius: 14,
+              padding: 14,
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+              color: "#F8FAFC",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#34D399" }}>
+                QR DETECTED
+              </span>
+              {quickDetected.qrInspection.reliableFields.issuedDate && (
+                <span style={{ fontSize: "0.75rem", color: "#CBD5E1" }}>
+                  {quickDetected.qrInspection.reliableFields.issuedDate}
+                </span>
+              )}
+            </div>
+            <div className="mono" style={{ fontSize: "1.02rem", fontWeight: 800, wordBreak: "break-all" }}>
+              {quickDetected.passNo}
+            </div>
+            {(quickDetected.qrInspection.reliableFields.vehicleNo ||
+              quickDetected.qrInspection.reliableFields.weightMt !== undefined) && (
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {quickDetected.qrInspection.reliableFields.vehicleNo && (
+                  <span
+                    className="mono"
+                    style={{
+                      background: "rgba(255,255,255,0.1)",
+                      padding: "4px 9px",
+                      borderRadius: 8,
+                      fontSize: "0.85rem",
+                      fontWeight: 700,
+                    }}
+                  >
+                    Truck: {quickDetected.qrInspection.reliableFields.vehicleNo}
+                  </span>
+                )}
+                {quickDetected.qrInspection.reliableFields.weightMt !== undefined && (
+                  <span
+                    className="mono"
+                    style={{
+                      background: "rgba(255,255,255,0.1)",
+                      padding: "4px 9px",
+                      borderRadius: 8,
+                      fontSize: "0.85rem",
+                      fontWeight: 700,
+                    }}
+                  >
+                    Tons: {quickDetected.qrInspection.reliableFields.weightMt} MT
+                  </span>
+                )}
+              </div>
+            )}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={quickAdding}
+                onClick={resetQuickScan}
+              >
+                Rescan
+              </button>
+              <button
+                type="button"
+                className="btn btn-emerald"
+                disabled={quickAdding}
+                onClick={() => void handleConfirmQuickAdd()}
+              >
+                {quickAdding ? "Adding..." : "Add to Sheet"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div
+            style={{
+              width: "100%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
+          >
+            <button
+              type="button"
+              className={`ctrl-pill ${torchOn ? "active" : ""}`}
+              disabled={!torchSupported || isFallbackDecoding}
+              onClick={toggleTorch}
+              title={torchSupported ? "Toggle camera flash" : "Torch unavailable"}
+            >
+              <Flashlight size={16} />
+              <span>{torchOn ? "Torch ON" : "Torch"}</span>
+            </button>
 
-        <button
-          type="button"
-          className="ctrl-pill"
-          disabled={isFallbackDecoding}
-          onClick={handleManualPassEntry}
-        >
-          <Keyboard size={16} />
-          <span>Manual Pass</span>
-        </button>
+            <button
+              type="button"
+              className="shutter-btn"
+              disabled={Boolean(cameraError) || isFallbackDecoding}
+              onClick={handleManualSnapScan}
+              aria-label="Scan QR snapshot now"
+              title="Scan QR snapshot now"
+            >
+              <span className="shutter-inner" />
+            </button>
+
+            {quickMode ? (
+              <span
+                style={{
+                  fontSize: "0.72rem",
+                  color: "#94A3B8",
+                  fontWeight: 600,
+                  minWidth: 84,
+                  textAlign: "right",
+                }}
+              >
+                Detect &amp; Add
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="ctrl-pill"
+                disabled={isFallbackDecoding}
+                onClick={handleManualPassEntry}
+              >
+                <Keyboard size={16} />
+                <span>Manual Pass</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

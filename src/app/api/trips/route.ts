@@ -21,6 +21,7 @@ const SaveTripSchema = z.object({
     grossKg: NullableNum,
   }),
   qrSource: z.enum(["geomine_qr", "manual"]).optional(),
+  skipChecks: z.boolean().optional(),
   overrideReason: z.string().max(500).optional(),
   userRemarks: z.string().max(500).optional(),
   savedAtClient: z.string().optional(),

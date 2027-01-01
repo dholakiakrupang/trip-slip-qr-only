@@ -77,6 +77,9 @@ export function QrOnlyApp() {
 
   const [view, setView] = useState<AppView>("scan");
   const [lockedDraft, setLockedDraft] = useState<LockedQrDraft | null>(null);
+  const [fullMode, setFullMode] = useState(false);
+  const [quickAdding, setQuickAdding] = useState(false);
+  const [quickStatusMessage, setQuickStatusMessage] = useState<string | null>(null);
 
   const [ledgerRows, setLedgerRows] = useState<TripLedgerRow[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
@@ -201,6 +204,86 @@ export function QrOnlyApp() {
     });
     setSaveError(null);
     setView("entry");
+  };
+
+  const handleQuickAdd = async (res: {
+    passNo: string;
+    qrInspection: QrInspectionResult;
+    snapshotDataUrl: string | null;
+  }) => {
+    setQuickAdding(true);
+    setQuickStatusMessage(null);
+    const id = makeUuid();
+    const todayIst = (() => {
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(new Date());
+      const d = parts.find((p) => p.type === "day")?.value ?? "01";
+      const m = parts.find((p) => p.type === "month")?.value ?? "01";
+      const y = parts.find((p) => p.type === "year")?.value ?? "2027";
+      return `${d}/${m}/${y}`;
+    })();
+    const f = res.qrInspection.reliableFields;
+    const tripDate = f.issuedDate || todayIst;
+    const payload: TripSubmissionPayload = {
+      clientSubmissionId: id,
+      royalty: {
+        passNo: res.passNo,
+        vehicleNo: f.vehicleNo ?? null,
+        weightMt: f.weightMt ?? null,
+      },
+      weighbridge: {
+        rstNo: null,
+        date: tripDate,
+        tareKg: 0,
+        netKg: 0,
+        grossKg: 0,
+      },
+      qrSource: "geomine_qr",
+      skipChecks: true,
+      savedAtClient: new Date().toISOString(),
+    };
+    const previewRow: TripLedgerRow = {
+      entryNo: `PENDING-${id.slice(0, 6).toUpperCase()}`,
+      date: tripDate,
+      royaltyNo: normalizePassNo(res.passNo) || res.passNo,
+      tons: f.weightMt ?? null,
+      wbTare: 0,
+      wbNet: 0,
+      wbGross: 0,
+      vehicleNo: normalizeVehicleNo(f.vehicleNo ?? "") || "",
+      rstNo: "",
+      warnings: "",
+      remarks: "",
+      savedAt: new Date().toISOString(),
+      isDuplicateRoyalty: false,
+      clientSubmissionId: id,
+    };
+
+    try {
+      const saved = await saveTripWithOfflineFallback(payload, previewRow);
+      await refreshLocalAndServerLedger();
+      setQuickStatusMessage(
+        saved.mode === "synced"
+          ? `Added ${saved.entryNo} (${res.passNo})`
+          : `Queued offline (${res.passNo})`
+      );
+      window.setTimeout(() => {
+        setQuickStatusMessage(null);
+      }, 3500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to save trip.";
+      if (msg === "AUTH_EXPIRED") {
+        setAuthenticated(false);
+      } else {
+        setQuickStatusMessage(`Error: ${msg}`);
+      }
+    } finally {
+      setQuickAdding(false);
+    }
   };
 
   const handleConfirmSave = async (payload: TripSubmissionPayload) => {
@@ -373,10 +456,75 @@ export function QrOnlyApp() {
         </button>
       </nav>
 
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "8px 14px",
+          background: "#FFFFFF",
+          borderBottom: "1px solid #E2E8F0",
+          gap: 10,
+        }}
+      >
+        <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#0F172A" }}>
+          Weights &amp; Checks:{" "}
+          <span style={{ color: fullMode ? "#059669" : "#64748B" }}>
+            {fullMode ? "ON" : "OFF (Quick QR)"}
+          </span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={fullMode}
+          onClick={() => {
+            setFullMode((prev) => {
+              const next = !prev;
+              if (!next && view === "entry") {
+                setLockedDraft(null);
+                setView("scan");
+              }
+              return next;
+            });
+          }}
+          style={{
+            width: 48,
+            height: 26,
+            borderRadius: 999,
+            border: "none",
+            background: fullMode ? "#059669" : "#CBD5E1",
+            position: "relative",
+            cursor: "pointer",
+            transition: "background 150ms ease",
+            padding: 0,
+            flexShrink: 0,
+          }}
+          aria-label="Toggle weights and validation checks"
+        >
+          <span
+            style={{
+              position: "absolute",
+              top: 3,
+              left: fullMode ? 25 : 3,
+              width: 20,
+              height: 20,
+              borderRadius: "50%",
+              background: "#FFFFFF",
+              boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
+              transition: "left 150ms ease",
+            }}
+          />
+        </button>
+      </div>
+
       {view === "scan" && (
         <QrScannerView
           onQrLocked={handleQrLocked}
           onUnauthorized={() => setAuthenticated(false)}
+          quickMode={!fullMode}
+          onQuickAdd={handleQuickAdd}
+          quickAdding={quickAdding}
+          quickStatusMessage={quickStatusMessage}
         />
       )}
 

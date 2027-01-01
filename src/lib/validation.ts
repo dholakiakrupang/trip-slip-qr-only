@@ -27,6 +27,40 @@ export function validateTrip(
   const warnings: ValidationIssue[] = [];
 
   const passNo = normalizePassNo(payload.royalty.passNo);
+
+  // Quick QR-only mode: bypass weighbridge math, duplicate, and tons checks
+  if (payload.skipChecks) {
+    if (!passNo) {
+      return {
+        blocks: [
+          {
+            code: "MISSING_REQUIRED_FIELD",
+            severity: "block",
+            message: "Royalty Pass No is required.",
+            fields: ["royalty.passNo"],
+          },
+        ],
+        warnings: [],
+        hasBlocks: true,
+        canSave: false,
+        requiresOverrideReason: false,
+        isDuplicateRoyalty: false,
+        formattedWarnings: "",
+        formattedRemarks: "",
+      };
+    }
+    return {
+      blocks: [],
+      warnings: [],
+      hasBlocks: false,
+      canSave: true,
+      requiresOverrideReason: false,
+      isDuplicateRoyalty: false,
+      formattedWarnings: "",
+      formattedRemarks: cleanString(payload.userRemarks) || "",
+    };
+  }
+
   const weightMt =
     payload.royalty.weightMt === undefined || payload.royalty.weightMt === null
       ? null

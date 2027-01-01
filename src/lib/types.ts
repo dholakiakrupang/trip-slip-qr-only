@@ -59,6 +59,7 @@ export interface TripSubmissionPayload {
     grossKg: number | null;
   };
   qrSource?: "geomine_qr" | "manual";
+  skipChecks?: boolean;
   overrideReason?: string;
   userRemarks?: string;
   savedAtClient?: string;

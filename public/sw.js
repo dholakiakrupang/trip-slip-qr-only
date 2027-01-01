@@ -1,4 +1,4 @@
-const CACHE_NAME = "tripslip-shell-v2";
+const CACHE_NAME = "tripslip-shell-v3";
 const SHELL_URLS = ["/", "/icons/icon-192.png", "/icons/icon-512.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
