@@ -12,6 +12,9 @@ export interface QrInspectionResult {
   encryptedVerificationOnly: boolean;
   reliableFields: {
     passNo?: string;
+    vehicleNo?: string;
+    weightMt?: number;
+    issuedDate?: string;
   };
   inspectionNotes: string[];
 }

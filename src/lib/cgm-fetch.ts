@@ -1,0 +1,141 @@
+import { normalizePassNo, normalizeVehicleNo, parseIndianDate, parseNumberStrict } from "./parsing";
+
+export interface CgmPassDetails {
+  passNo: string | null;
+  vehicleNo: string | null;
+  weightMt: number | null;
+  issuedDate: string | null;
+  mineral: string | null;
+  purchaser: string | null;
+}
+
+/**
+ * Validates that a QR URL is strictly an official Gujarat CGM RoyaltyPass HTTPS link
+ * (prevents SSRF against arbitrary hosts).
+ */
+export function isAllowedCgmUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.hostname.toLowerCase() !== "cgmatr.ncode.in") return null;
+    if (!parsed.pathname.toLowerCase().startsWith("/royaltypass/")) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&#x2B;/gi, "+")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function stripTags(html: string): string {
+  return decodeHtmlEntities(
+    html
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+  );
+}
+
+/**
+ * Parses Royalty Pass details from official `cgmatr.ncode.in/RoyaltyPass/Dashboard/PassDetail` HTML.
+ * Pure deterministic parser (zero AI API).
+ */
+export function parseCgmPassDetailHtml(html: string): CgmPassDetails {
+  const text = stripTags(html);
+
+  const passMatch = text.match(/Royalty Pass No\.?\s*(QP\d{14,24})/i) || text.match(/\b(QP\d{14,24})\b/i);
+  const passNo = passMatch ? normalizePassNo(passMatch[1]) : null;
+
+  const vehicleMatch = text.match(
+    /Vehicle No\.?\/?\s*\(?Carrier\)?\s*Type:\s*([A-Z]{2}\s*\d{1,2}\s*[A-Z]{0,3}\s*\d{3,4})/i
+  );
+  const vehicleNo = vehicleMatch ? normalizeVehicleNo(vehicleMatch[1]) : null;
+
+  const weightMatch = text.match(/Net Weight in MT:\s*([0-9]+(?:\.[0-9]+)?)/i);
+  const weightMt = weightMatch ? parseNumberStrict(weightMatch[1]) : null;
+
+  const issuedMatch = text.match(/Royalty Issued on:\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})/i);
+  const issuedDate = issuedMatch ? parseIndianDate(issuedMatch[1])?.displayDate ?? null : null;
+
+  const mineralMatch = html.match(
+    /Mineral Name\s*\(Grade\):<\/strong>\s*([^<]+)/i
+  );
+  const mineral = mineralMatch ? decodeHtmlEntities(mineralMatch[1]) : null;
+
+  const purchaserMatch = html.match(
+    /Name of Purchaser:<\/strong>\s*([^<]+)/i
+  );
+  const purchaser = purchaserMatch ? decodeHtmlEntities(purchaserMatch[1]) : null;
+
+  return {
+    passNo,
+    vehicleNo,
+    weightMt: weightMt !== null && weightMt > 0 ? weightMt : null,
+    issuedDate,
+    mineral,
+    purchaser,
+  };
+}
+
+export async function fetchCgmPassDetails(
+  rawUrl: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ ok: true; details: CgmPassDetails } | { ok: false; error: string }> {
+  const validUrl = isAllowedCgmUrl(rawUrl);
+  if (!validUrl) {
+    return { ok: false, error: "Only official https://cgmatr.ncode.in/RoyaltyPass/ URLs are supported." };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetchImpl(validUrl.toString(), {
+      method: "GET",
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      },
+      redirect: "follow",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      return { ok: false, error: `CGM portal returned HTTP ${res.status}.` };
+    }
+
+    const html = await res.text();
+    if (/captcha|recaptcha|turnstile|verify you are human/i.test(html)) {
+      return { ok: false, error: "CGM portal requested CAPTCHA verification." };
+    }
+
+    const details = parseCgmPassDetailHtml(html);
+    if (!details.passNo && !details.vehicleNo && details.weightMt === null) {
+      return { ok: false, error: "Could not find pass details on the CGM page." };
+    }
+
+    return { ok: true, details };
+  } catch (err) {
+    const msg =
+      err instanceof Error && err.name === "AbortError"
+        ? "CGM portal timed out."
+        : err instanceof Error
+          ? err.message
+          : "Failed to fetch CGM pass details.";
+    return { ok: false, error: msg };
+  } finally {
+    clearTimeout(timeout);
+  }
+}

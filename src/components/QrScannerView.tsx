@@ -37,12 +37,14 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
   const prevLumaRef = useRef<Uint8Array | null>(null);
   const lockedRef = useRef(false);
   const seenHintsRef = useRef<Set<string>>(new Set());
+  const cgmAttemptedUrlsRef = useRef<Set<string>>(new Set());
 
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [isFallbackDecoding, setIsFallbackDecoding] = useState(false);
   const [cgmLinkDetected, setCgmLinkDetected] = useState(false);
+  const [isFetchingCgm, setIsFetchingCgm] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [quality, setQuality] = useState<FrameQualityMetrics>({
     brightness: 120,
@@ -92,6 +94,67 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
       });
     },
     [onQrLocked, stopStream]
+  );
+
+  const lookupCgmUrl = useCallback(
+    async (url: string, baseInspection: QrInspectionResult) => {
+      if (cgmAttemptedUrlsRef.current.has(url) || lockedRef.current) return;
+      cgmAttemptedUrlsRef.current.add(url);
+      setCgmLinkDetected(true);
+      setIsFetchingCgm(true);
+      try {
+        const res = await fetch("/api/cgm-lookup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          details?: {
+            passNo: string | null;
+            vehicleNo: string | null;
+            weightMt: number | null;
+            issuedDate: string | null;
+            mineral?: string | null;
+            purchaser?: string | null;
+          };
+        };
+        if (res.ok && data.ok && data.details && !lockedRef.current) {
+          const d = data.details;
+          const mergedPass = d.passNo || baseInspection.verifiedPassNo;
+          if (mergedPass) {
+            const notes = [...baseInspection.inspectionNotes];
+            notes.push(
+              `CGM live fetch: ${mergedPass}${d.vehicleNo ? ` · ${d.vehicleNo}` : ""}${d.weightMt !== null ? ` · ${d.weightMt} MT` : ""}`
+            );
+            const enriched: QrInspectionResult = {
+              ...baseInspection,
+              primaryKind: "cgm_verification_url",
+              verifiedPassNo: mergedPass,
+              verificationUrl: url,
+              reliableFields: {
+                passNo: mergedPass,
+                ...(d.vehicleNo ? { vehicleNo: d.vehicleNo } : {}),
+                ...(d.weightMt !== null ? { weightMt: d.weightMt } : {}),
+                ...(d.issuedDate ? { issuedDate: d.issuedDate } : {}),
+              },
+              inspectionNotes: notes,
+            };
+            const snap = grabSnapshotDataUrl();
+            lockWithInspection(enriched, snap);
+          }
+        }
+      } catch {
+        // Offline or CGM timeout — keep scanning for bottom-right GeoMine QR
+      } finally {
+        setIsFetchingCgm(false);
+      }
+    },
+    [grabSnapshotDataUrl, lockWithInspection, onUnauthorized]
   );
 
   const initCameraStream = useCallback(async () => {
@@ -226,6 +289,7 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
           }
           if (inspection.verificationUrl) {
             setCgmLinkDetected(true);
+            void lookupCgmUrl(inspection.verificationUrl, inspection);
           }
         }
       } finally {
@@ -234,7 +298,7 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
     }, 95);
 
     return () => window.clearInterval(timer);
-  }, [cameraError, grabSnapshotDataUrl, isFallbackDecoding, lockWithInspection]);
+  }, [cameraError, grabSnapshotDataUrl, isFallbackDecoding, lockWithInspection, lookupCgmUrl]);
 
   // Manual full-resolution scan button: deep in-browser ROIs + local sharp fallback
   const handleManualSnapScan = async () => {
@@ -294,6 +358,8 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
         }
         if (data.qrInspection.verificationUrl) {
           setCgmLinkDetected(true);
+          await lookupCgmUrl(data.qrInspection.verificationUrl, data.qrInspection);
+          if (lockedRef.current) return;
         }
       }
 
@@ -326,19 +392,23 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
 
   const bannerText = scanError
     ? scanError
-    : cgmLinkDetected
-      ? "CGM URL detected — aim slightly lower-right for GeoMine QR (QP...)"
-      : quality.hintCode === "ready"
-        ? "QR zone clear — auto-scanning Royalty Pass..."
-        : quality.hintMessage;
+    : isFetchingCgm
+      ? "CGM QR detected — fetching Pass No, Truck No & Tons..."
+      : cgmLinkDetected
+        ? "CGM URL detected — aim slightly lower-right for GeoMine QR (QP...)"
+        : quality.hintCode === "ready"
+          ? "QR zone clear — auto-scanning Royalty Pass..."
+          : quality.hintMessage;
 
   const bannerMode = scanError
     ? "error"
-    : cgmLinkDetected
-      ? "warn"
-      : quality.isReadyToCapture
-        ? "ready"
-        : "";
+    : isFetchingCgm
+      ? "ready"
+      : cgmLinkDetected
+        ? "warn"
+        : quality.isReadyToCapture
+          ? "ready"
+          : "";
 
   return (
     <div className="camera-stage">

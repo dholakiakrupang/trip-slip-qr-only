@@ -65,10 +65,17 @@ export function FastEntryScreen({
   const [wbNet, setWbNet] = useState("");
   const [wbGross, setWbGross] = useState("");
 
-  const [vehicleNo, setVehicleNo] = useState("");
-  const [tonsMt, setTonsMt] = useState("");
+  const [vehicleNo, setVehicleNo] = useState(qrInspection.reliableFields.vehicleNo ?? "");
+  const [tonsMt, setTonsMt] = useState(
+    qrInspection.reliableFields.weightMt !== undefined &&
+      qrInspection.reliableFields.weightMt !== null
+      ? String(qrInspection.reliableFields.weightMt)
+      : ""
+  );
   const [rstNo, setRstNo] = useState("");
-  const [wbDate, setWbDate] = useState(() => getTodayIstDdMmYyyy());
+  const [wbDate, setWbDate] = useState(
+    () => qrInspection.reliableFields.issuedDate || getTodayIstDdMmYyyy()
+  );
   const [userRemarks, setUserRemarks] = useState("");
 
   const [overrideChecked, setOverrideChecked] = useState(false);
