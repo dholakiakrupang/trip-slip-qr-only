@@ -4,11 +4,15 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
+  CheckCircle2,
   Flashlight,
   Keyboard,
   Loader2,
   QrCode,
+  RotateCcw,
+  SlidersHorizontal,
   VideoOff,
+  X,
 } from "lucide-react";
 import { detectQrCodesFast } from "@/lib/browser-qr";
 import {
@@ -29,11 +33,13 @@ interface QrScannerViewProps {
   }) => void;
   onUnauthorized: () => void;
   quickMode?: boolean;
+  fullMode?: boolean;
+  onToggleFullMode?: () => void;
   onQuickAdd?: (result: {
     passNo: string;
     qrInspection: QrInspectionResult;
     snapshotDataUrl: string | null;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   quickAdding?: boolean;
   quickStatusMessage?: string | null;
 }
@@ -42,6 +48,8 @@ export function QrScannerView({
   onQrLocked,
   onUnauthorized,
   quickMode = false,
+  fullMode = false,
+  onToggleFullMode,
   onQuickAdd,
   quickAdding = false,
   quickStatusMessage = null,
@@ -142,8 +150,10 @@ export function QrScannerView({
 
   const handleConfirmQuickAdd = useCallback(async () => {
     if (!quickDetected || !onQuickAdd || quickAdding) return;
-    await onQuickAdd(quickDetected);
-    resetQuickScan();
+    const ok = await onQuickAdd(quickDetected);
+    if (ok) {
+      resetQuickScan();
+    }
   }, [onQuickAdd, quickAdding, quickDetected, resetQuickScan]);
 
   const lookupCgmUrl = useCallback(
@@ -526,7 +536,9 @@ export function QrScannerView({
                 textAlign: "center",
               }}
             >
-              Hold near QR · Auto-jumps to 3 weight boxes as soon as QP pass locks
+              {quickMode
+                ? "Point at QR — tap Add to Sheet"
+                : "Hold near QR · Auto-jumps to 3 weight boxes as soon as QP pass locks"}
             </span>
           </div>
         )}
@@ -539,16 +551,18 @@ export function QrScannerView({
         )}
       </div>
 
-      <div className="camera-controls" style={{ flexDirection: "column", gap: 10 }}>
-        {quickStatusMessage && !quickDetected && (
+      <div className="camera-controls" style={{ flexDirection: "column", gap: 8 }}>
+        {quickStatusMessage && (
           <div
             style={{
               width: "100%",
-              background: "rgba(5, 150, 105, 0.92)",
+              background: quickStatusMessage.startsWith("Error:")
+                ? "rgba(185, 28, 28, 0.94)"
+                : "rgba(5, 150, 105, 0.92)",
               color: "#fff",
               borderRadius: 10,
-              padding: "8px 12px",
-              fontSize: "0.84rem",
+              padding: "7px 12px",
+              fontSize: "0.82rem",
               fontWeight: 700,
               textAlign: "center",
             }}
@@ -558,83 +572,37 @@ export function QrScannerView({
         )}
 
         {quickMode && quickDetected ? (
-          <div
-            style={{
-              width: "100%",
-              background: "#0F172A",
-              border: "1px solid rgba(52, 211, 153, 0.55)",
-              borderRadius: 14,
-              padding: 14,
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-              color: "#F8FAFC",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#34D399" }}>
-                QR DETECTED
-              </span>
-              {quickDetected.qrInspection.reliableFields.issuedDate && (
-                <span style={{ fontSize: "0.75rem", color: "#CBD5E1" }}>
-                  {quickDetected.qrInspection.reliableFields.issuedDate}
-                </span>
+          <div style={{ width: "100%", display: "flex", gap: 8, alignItems: "center" }}>
+            <button
+              type="button"
+              className="btn btn-emerald"
+              style={{ flex: 1, minHeight: 50, fontSize: "1rem" }}
+              disabled={quickAdding}
+              onClick={() => void handleConfirmQuickAdd()}
+            >
+              {quickAdding ? (
+                <>
+                  <Loader2 size={18} className="spin" />
+                  <span>Adding...</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 size={18} />
+                  <span>Add to Sheet</span>
+                </>
               )}
-            </div>
-            <div className="mono" style={{ fontSize: "1.02rem", fontWeight: 800, wordBreak: "break-all" }}>
-              {quickDetected.passNo}
-            </div>
-            {(quickDetected.qrInspection.reliableFields.vehicleNo ||
-              quickDetected.qrInspection.reliableFields.weightMt !== undefined) && (
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {quickDetected.qrInspection.reliableFields.vehicleNo && (
-                  <span
-                    className="mono"
-                    style={{
-                      background: "rgba(255,255,255,0.1)",
-                      padding: "4px 9px",
-                      borderRadius: 8,
-                      fontSize: "0.85rem",
-                      fontWeight: 700,
-                    }}
-                  >
-                    Truck: {quickDetected.qrInspection.reliableFields.vehicleNo}
-                  </span>
-                )}
-                {quickDetected.qrInspection.reliableFields.weightMt !== undefined && (
-                  <span
-                    className="mono"
-                    style={{
-                      background: "rgba(255,255,255,0.1)",
-                      padding: "4px 9px",
-                      borderRadius: 8,
-                      fontSize: "0.85rem",
-                      fontWeight: 700,
-                    }}
-                  >
-                    Tons: {quickDetected.qrInspection.reliableFields.weightMt} MT
-                  </span>
-                )}
-              </div>
-            )}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-outline"
-                disabled={quickAdding}
-                onClick={resetQuickScan}
-              >
-                Rescan
-              </button>
-              <button
-                type="button"
-                className="btn btn-emerald"
-                disabled={quickAdding}
-                onClick={() => void handleConfirmQuickAdd()}
-              >
-                {quickAdding ? "Adding..." : "Add to Sheet"}
-              </button>
-            </div>
+            </button>
+            <button
+              type="button"
+              className="ctrl-pill"
+              style={{ minHeight: 50, padding: "0 14px" }}
+              disabled={quickAdding}
+              onClick={resetQuickScan}
+              aria-label="Cancel and rescan"
+              title="Rescan"
+            >
+              <X size={18} />
+            </button>
           </div>
         ) : (
           <div
@@ -643,7 +611,7 @@ export function QrScannerView({
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: 12,
+              gap: 10,
             }}
           >
             <button
@@ -654,7 +622,7 @@ export function QrScannerView({
               title={torchSupported ? "Toggle camera flash" : "Torch unavailable"}
             >
               <Flashlight size={16} />
-              <span>{torchOn ? "Torch ON" : "Torch"}</span>
+              <span>{torchOn ? "On" : "Torch"}</span>
             </button>
 
             <button
@@ -668,27 +636,48 @@ export function QrScannerView({
               <span className="shutter-inner" />
             </button>
 
-            {quickMode ? (
-              <button
-                type="button"
-                className="ctrl-pill"
-                disabled={isFallbackDecoding || isFetchingCgm}
-                onClick={resetQuickScan}
-              >
-                <QrCode size={16} />
-                <span>Reset</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="ctrl-pill"
-                disabled={isFallbackDecoding}
-                onClick={handleManualPassEntry}
-              >
-                <Keyboard size={16} />
-                <span>Manual Pass</span>
-              </button>
-            )}
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              {quickMode && (cgmLinkDetected || cgmError) && (
+                <button
+                  type="button"
+                  className="ctrl-pill"
+                  disabled={isFallbackDecoding || isFetchingCgm}
+                  onClick={resetQuickScan}
+                  aria-label="Reset scan"
+                  title="Reset scan"
+                  style={{ padding: "8px 10px" }}
+                >
+                  <RotateCcw size={15} />
+                </button>
+              )}
+              {fullMode && (
+                <button
+                  type="button"
+                  className="ctrl-pill"
+                  disabled={isFallbackDecoding}
+                  onClick={handleManualPassEntry}
+                  aria-label="Manual Pass"
+                  title="Manual Pass"
+                  style={{ padding: "8px 10px" }}
+                >
+                  <Keyboard size={15} />
+                </button>
+              )}
+              {onToggleFullMode && (
+                <button
+                  type="button"
+                  className={`ctrl-pill ${fullMode ? "active" : ""}`}
+                  onClick={onToggleFullMode}
+                  role="switch"
+                  aria-checked={fullMode}
+                  aria-label="Toggle weights and checks"
+                  title={fullMode ? "Weights & Checks: ON" : "Weights & Checks: OFF"}
+                >
+                  <SlidersHorizontal size={15} />
+                  <span>{fullMode ? "Checks ON" : "Checks"}</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

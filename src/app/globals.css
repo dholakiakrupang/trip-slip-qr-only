@@ -302,7 +302,7 @@ body {
 .viewfinder-box {
   position: relative;
   flex: 1;
-  min-height: 360px;
+  min-height: 260px;
   background: #020617;
   overflow: hidden;
   display: flex;

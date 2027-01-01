@@ -266,14 +266,15 @@ export function QrOnlyApp() {
     try {
       const saved = await saveTripWithOfflineFallback(payload, previewRow);
       await refreshLocalAndServerLedger();
-      setQuickStatusMessage(
+      const msg =
         saved.mode === "synced"
-          ? `Added ${saved.entryNo} (${res.passNo})`
-          : `Queued offline (${res.passNo})`
-      );
+          ? `Added ${saved.entryNo}`
+          : `Queued offline`;
+      setQuickStatusMessage(msg);
       window.setTimeout(() => {
-        setQuickStatusMessage(null);
-      }, 3500);
+        setQuickStatusMessage((curr) => (curr === msg ? null : curr));
+      }, 3000);
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to save trip.";
       if (msg === "AUTH_EXPIRED") {
@@ -281,6 +282,7 @@ export function QrOnlyApp() {
       } else {
         setQuickStatusMessage(`Error: ${msg}`);
       }
+      return false;
     } finally {
       setQuickAdding(false);
     }
@@ -456,72 +458,13 @@ export function QrOnlyApp() {
         </button>
       </nav>
 
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "8px 14px",
-          background: "#FFFFFF",
-          borderBottom: "1px solid #E2E8F0",
-          gap: 10,
-        }}
-      >
-        <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#0F172A" }}>
-          Weights &amp; Checks:{" "}
-          <span style={{ color: fullMode ? "#059669" : "#64748B" }}>
-            {fullMode ? "ON" : "OFF (Quick QR)"}
-          </span>
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={fullMode}
-          onClick={() => {
-            setFullMode((prev) => {
-              const next = !prev;
-              if (!next && view === "entry") {
-                setLockedDraft(null);
-                setView("scan");
-              }
-              return next;
-            });
-          }}
-          style={{
-            width: 48,
-            height: 26,
-            borderRadius: 999,
-            border: "none",
-            background: fullMode ? "#059669" : "#CBD5E1",
-            position: "relative",
-            cursor: "pointer",
-            transition: "background 150ms ease",
-            padding: 0,
-            flexShrink: 0,
-          }}
-          aria-label="Toggle weights and validation checks"
-        >
-          <span
-            style={{
-              position: "absolute",
-              top: 3,
-              left: fullMode ? 25 : 3,
-              width: 20,
-              height: 20,
-              borderRadius: "50%",
-              background: "#FFFFFF",
-              boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-              transition: "left 150ms ease",
-            }}
-          />
-        </button>
-      </div>
-
       {view === "scan" && (
         <QrScannerView
           onQrLocked={handleQrLocked}
           onUnauthorized={() => setAuthenticated(false)}
           quickMode={!fullMode}
+          fullMode={fullMode}
+          onToggleFullMode={() => setFullMode((prev) => !prev)}
           onQuickAdd={handleQuickAdd}
           quickAdding={quickAdding}
           quickStatusMessage={quickStatusMessage}
