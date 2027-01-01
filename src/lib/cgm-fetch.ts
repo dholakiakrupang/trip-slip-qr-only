@@ -47,6 +47,58 @@ function stripTags(html: string): string {
   );
 }
 
+export function parseCgmCopiedText(
+  rawText: string,
+  expectedPassNo?: string | null
+): { ok: true; details: CgmPassDetails } | { ok: false; error: string } {
+  const text = rawText.replace(/\s+/g, " ").trim();
+  if (!text) {
+    return { ok: false, error: "Clipboard is empty. Open Pass, Select All & Copy first." };
+  }
+
+  const get = (label: string, value: string) =>
+    text.match(new RegExp(`${label}[\\s:.-]*(?:\\([^)]*\\)[\\s:.-]*)?(${value})`, "i"))?.[1];
+
+  const passMatch = get("Royalty Pass No\\.?", "QP\\d{14,24}") || text.match(/\b(QP\d{14,24})\b/i)?.[1];
+  const passNo = passMatch ? normalizePassNo(passMatch) : null;
+
+  const vehicleRaw =
+    text.match(
+      /Vehicle No\.?\/?\s*\(?Carrier\)?\s*Type[\s:.-]*([A-Z]{2}\s*\d{1,2}\s*[A-Z]{0,3}\s*\d{3,4})/i
+    )?.[1] || get("Vehicle No\\.?", "[A-Z]{2}\\s?\\d{1,2}\\s?[A-Z]{0,3}\\s?\\d{4}");
+  const vehicleNo = vehicleRaw ? normalizeVehicleNo(vehicleRaw) : null;
+
+  const tonsRaw = get("Net Weight in MT", "\\d+(?:\\.\\d+)?");
+  const weightMt = tonsRaw ? parseNumberStrict(tonsRaw) : null;
+
+  const dateRaw = get("Royalty Issued on", "\\d{1,2}[/-]\\d{1,2}[/-]\\d{4}");
+  const issuedDate = dateRaw ? parseIndianDate(dateRaw)?.displayDate ?? null : null;
+
+  if (!passNo) {
+    return { ok: false, error: "No Royalty Pass No (QP...) found in pasted text." };
+  }
+
+  const expected = expectedPassNo ? normalizePassNo(expectedPassNo) : null;
+  if (expected && passNo !== expected) {
+    return {
+      ok: false,
+      error: `Clipboard pass (${passNo}) does not match scanned pass (${expected}). Copy the right pass.`,
+    };
+  }
+
+  return {
+    ok: true,
+    details: {
+      passNo,
+      vehicleNo,
+      weightMt: weightMt !== null && weightMt > 0 ? weightMt : null,
+      issuedDate,
+      mineral: null,
+      purchaser: null,
+    },
+  };
+}
+
 /**
  * Parses Royalty Pass details from official `cgmatr.ncode.in/RoyaltyPass/Dashboard/PassDetail` HTML.
  * Pure deterministic parser (zero AI API).
@@ -179,12 +231,22 @@ export async function fetchCgmPassDetails(
     }
     directError = `CGM portal returned HTTP ${res.status}.`;
   } catch (err) {
+    const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
+    console.error("CGM_DIRECT_FETCH_ERROR", {
+      name: err instanceof Error ? err.name : undefined,
+      message: err instanceof Error ? err.message : String(err),
+      causeCode: cause?.code,
+      causeMessage: cause?.message,
+    });
+    const causeDetail = [cause?.code, cause?.message].filter(Boolean).join(": ");
     directError =
       err instanceof Error && err.name === "AbortError"
         ? "CGM portal timed out."
-        : err instanceof Error
-          ? err.message
-          : "Failed to fetch CGM pass details.";
+        : causeDetail
+          ? `CGM fetch failed (${causeDetail})`
+          : err instanceof Error
+            ? err.message
+            : "Failed to fetch CGM pass details.";
   } finally {
     clearTimeout(timeout);
   }

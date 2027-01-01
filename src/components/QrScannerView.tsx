@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  ClipboardPaste,
+  ExternalLink,
   Flashlight,
   Keyboard,
   Loader2,
@@ -15,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { detectQrCodesFast } from "@/lib/browser-qr";
+import { parseCgmCopiedText } from "@/lib/cgm-fetch";
 import {
   computeFrameLumaMetrics,
   evaluateFrameQuality,
@@ -68,8 +71,11 @@ export function QrScannerView({
   const [torchOn, setTorchOn] = useState(false);
   const [isFallbackDecoding, setIsFallbackDecoding] = useState(false);
   const [cgmLinkDetected, setCgmLinkDetected] = useState(false);
+  const [detectedCgmUrl, setDetectedCgmUrl] = useState<string | null>(null);
   const [isFetchingCgm, setIsFetchingCgm] = useState(false);
   const [cgmError, setCgmError] = useState<string | null>(null);
+  const [showPasteFallback, setShowPasteFallback] = useState(false);
+  const [pasteText, setPasteText] = useState("");
   const [scanError, setScanError] = useState<string | null>(null);
   const [quickDetected, setQuickDetected] = useState<{
     passNo: string;
@@ -140,13 +146,94 @@ export function QrScannerView({
   const resetQuickScan = useCallback(() => {
     setQuickDetected(null);
     setCgmLinkDetected(false);
+    setDetectedCgmUrl(null);
     setCgmError(null);
+    setShowPasteFallback(false);
+    setPasteText("");
     setScanError(null);
     seenHintsRef.current.clear();
     cgmAttemptedUrlsRef.current.clear();
     cooldownUntilRef.current = Date.now() + 1500;
     lockedRef.current = false;
   }, []);
+
+  const submitPastedCgmText = useCallback(
+    async (rawText: string) => {
+      const parsed = parseCgmCopiedText(rawText, quickDetected?.passNo ?? null);
+      if (!parsed.ok) {
+        setCgmError(parsed.error);
+        return;
+      }
+      const d = parsed.details;
+      const inspection: QrInspectionResult = {
+        rawCodes: detectedCgmUrl
+          ? [{ raw: detectedCgmUrl, kind: "cgm_verification_url", roi: "live_qr" }]
+          : [],
+        primaryKind: "cgm_verification_url",
+        verifiedPassNo: d.passNo,
+        verificationUrl: detectedCgmUrl,
+        encryptedVerificationOnly: false,
+        reliableFields: {
+          ...(d.passNo ? { passNo: d.passNo } : {}),
+          ...(d.vehicleNo ? { vehicleNo: d.vehicleNo } : {}),
+          ...(d.weightMt !== null ? { weightMt: d.weightMt } : {}),
+          ...(d.issuedDate ? { issuedDate: d.issuedDate } : {}),
+        },
+        inspectionNotes: [
+          `Pasted from CGM pass page: ${d.passNo}${d.vehicleNo ? ` · ${d.vehicleNo}` : ""}${d.weightMt !== null ? ` · ${d.weightMt} MT` : ""}`,
+        ],
+      };
+
+      if (quickMode && d.passNo && onQuickAdd) {
+        const ok = await onQuickAdd({
+          passNo: d.passNo,
+          qrInspection: inspection,
+          snapshotDataUrl: grabSnapshotDataUrl(),
+        });
+        if (ok) {
+          resetQuickScan();
+        }
+      } else {
+        stopStream();
+        onQrLocked({
+          passNo: d.passNo,
+          qrInspection: inspection,
+          snapshotDataUrl: grabSnapshotDataUrl(),
+          source: "geomine_qr",
+        });
+      }
+    },
+    [
+      detectedCgmUrl,
+      grabSnapshotDataUrl,
+      onQrLocked,
+      onQuickAdd,
+      quickDetected?.passNo,
+      quickMode,
+      resetQuickScan,
+      stopStream,
+    ]
+  );
+
+  const handlePasteFromClipboard = useCallback(async () => {
+    setCgmError(null);
+    if (typeof navigator === "undefined" || !navigator.clipboard?.readText) {
+      setShowPasteFallback(true);
+      return;
+    }
+    try {
+      const clipText = await navigator.clipboard.readText();
+      if (!clipText.trim()) {
+        setShowPasteFallback(true);
+        setCgmError("Clipboard empty — Open Pass, Select All & Copy first.");
+        return;
+      }
+      await submitPastedCgmText(clipText);
+    } catch {
+      setShowPasteFallback(true);
+      setCgmError("Clipboard blocked — paste copied CGM page text below.");
+    }
+  }, [submitPastedCgmText]);
 
   const handleConfirmQuickAdd = useCallback(async () => {
     if (!quickDetected || !onQuickAdd || quickAdding) return;
@@ -161,6 +248,7 @@ export function QrScannerView({
       if (cgmAttemptedUrlsRef.current.has(url) || lockedRef.current) return;
       cgmAttemptedUrlsRef.current.add(url);
       setCgmLinkDetected(true);
+      setDetectedCgmUrl(url);
       setIsFetchingCgm(true);
       setCgmError(null);
       try {
@@ -603,6 +691,79 @@ export function QrScannerView({
             >
               <X size={18} />
             </button>
+          </div>
+        ) : detectedCgmUrl && !isFetchingCgm ? (
+          <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ width: "100%", display: "flex", gap: 8, alignItems: "center" }}>
+              <a
+                href={detectedCgmUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-amber"
+                style={{ flex: 1, minHeight: 46, textDecoration: "none", fontSize: "0.9rem" }}
+              >
+                <ExternalLink size={16} />
+                <span>Open Pass</span>
+              </a>
+              <button
+                type="button"
+                className="btn btn-emerald"
+                style={{ flex: 1.2, minHeight: 46, fontSize: "0.9rem" }}
+                disabled={quickAdding}
+                onClick={() => void handlePasteFromClipboard()}
+              >
+                {quickAdding ? (
+                  <>
+                    <Loader2 size={16} className="spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <>
+                    <ClipboardPaste size={16} />
+                    <span>Paste &amp; Save</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                className="ctrl-pill"
+                style={{ minHeight: 46, padding: "0 12px" }}
+                disabled={quickAdding}
+                onClick={resetQuickScan}
+                aria-label="Reset scan"
+                title="Reset"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {showPasteFallback && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <textarea
+                  value={pasteText}
+                  onChange={(e) => setPasteText(e.target.value)}
+                  placeholder="Paste copied CGM pass page text here..."
+                  rows={2}
+                  style={{
+                    width: "100%",
+                    borderRadius: 8,
+                    padding: "8px 10px",
+                    fontSize: "0.82rem",
+                    border: "1px solid rgba(255,255,255,0.25)",
+                    background: "#020617",
+                    color: "#F8FAFC",
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-emerald btn-sm"
+                  disabled={!pasteText.trim() || quickAdding}
+                  onClick={() => void submitPastedCgmText(pasteText)}
+                >
+                  <ClipboardPaste size={14} />
+                  <span>Parse &amp; Save</span>
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div

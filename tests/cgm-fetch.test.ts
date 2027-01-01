@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchCgmPassDetails, isAllowedCgmUrl, parseCgmPassDetailHtml } from "../src/lib/cgm-fetch";
+import {
+  fetchCgmPassDetails,
+  isAllowedCgmUrl,
+  parseCgmCopiedText,
+  parseCgmPassDetailHtml,
+} from "../src/lib/cgm-fetch";
 
 const SAMPLE_HTML = `
 <html>
@@ -87,6 +92,30 @@ describe("CGM ATR Royalty Pass HTML parser & SSRF guard", () => {
       else process.env.GOOGLE_APPS_SCRIPT_URL = prevUrl;
       if (prevSec === undefined) delete process.env.GOOGLE_APPS_SCRIPT_SECRET;
       else process.env.GOOGLE_APPS_SCRIPT_SECRET = prevSec;
+    }
+  });
+
+  it("parses copied CGM pass page text and rejects stale clipboard mismatch", () => {
+    const copied = `
+      Royalty Issued on: 10/12/2026 08:02:00 AM
+      Royalty Pass No.
+      QP21000931305500000036
+      Vehicle No./(Carrier) Type: GJ13TA1177 / Goods Carrier
+      Net Weight in MT: 22 (Twenty Two ) MT
+    `;
+    const ok = parseCgmCopiedText(copied, "QP21000931305500000036");
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.details.passNo).toBe("QP21000931305500000036");
+      expect(ok.details.vehicleNo).toBe("GJ13TA1177");
+      expect(ok.details.weightMt).toBe(22);
+      expect(ok.details.issuedDate).toBe("10/12/2026");
+    }
+
+    const mismatch = parseCgmCopiedText(copied, "QP99999999999999999999");
+    expect(mismatch.ok).toBe(false);
+    if (!mismatch.ok) {
+      expect(mismatch.error).toMatch(/does not match/i);
     }
   });
 });
