@@ -134,6 +134,28 @@ function doPost(e) {
       });
     }
 
+    if (action === "cgm_fetch") {
+      var targetUrl = String(body.url || "").trim();
+      if (!/^https:\/\/cgmatr\.ncode\.in\/RoyaltyPass\//i.test(targetUrl)) {
+        return jsonResponse({ ok: false, error: "Only official cgmatr.ncode.in/RoyaltyPass/ URLs are allowed." });
+      }
+      var fetchRes = UrlFetchApp.fetch(targetUrl, {
+        method: "get",
+        followRedirects: true,
+        muteHttpExceptions: true,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+      });
+      var statusCode = fetchRes.getResponseCode();
+      var htmlBody = fetchRes.getContentText();
+      if (statusCode < 200 || statusCode >= 300) {
+        return jsonResponse({ ok: false, error: "CGM portal HTTP " + statusCode });
+      }
+      return jsonResponse({ ok: true, status: statusCode, html: htmlBody });
+    }
+
     if (action === "list") {
       var sheets = ensureSheets(tabName);
       var values = readDisplayRows(sheets.mainSheet, HEADERS.length);

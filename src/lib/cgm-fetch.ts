@@ -88,6 +88,66 @@ export function parseCgmPassDetailHtml(html: string): CgmPassDetails {
   };
 }
 
+function parseHtmlResult(html: string): { ok: true; details: CgmPassDetails } | { ok: false; error: string } {
+  if (/captcha|recaptcha|turnstile|verify you are human/i.test(html)) {
+    return { ok: false, error: "CGM portal requested CAPTCHA verification." };
+  }
+  const details = parseCgmPassDetailHtml(html);
+  if (!details.passNo && !details.vehicleNo && details.weightMt === null) {
+    return { ok: false, error: "Could not find pass details on the CGM page." };
+  }
+  return { ok: true, details };
+}
+
+async function fetchCgmViaAppsScript(
+  targetUrl: string,
+  fetchImpl: typeof fetch
+): Promise<{ ok: true; details: CgmPassDetails } | { ok: false; error: string }> {
+  const scriptUrl = process.env.GOOGLE_APPS_SCRIPT_URL?.trim();
+  const scriptSecret = process.env.GOOGLE_APPS_SCRIPT_SECRET?.trim();
+  if (!scriptUrl || !scriptSecret) {
+    return { ok: false, error: "Apps Script proxy not configured." };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetchImpl(scriptUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "cgm_fetch",
+        secret: scriptSecret,
+        url: targetUrl,
+      }),
+      redirect: "follow",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    const text = await res.text().catch(() => "");
+    let json: { ok?: boolean; html?: string; error?: string } | null = null;
+    try {
+      json = JSON.parse(text) as { ok?: boolean; html?: string; error?: string };
+    } catch {
+      return { ok: false, error: "Apps Script proxy returned non-JSON (redeploy latest Code.gs)." };
+    }
+    if (!res.ok || !json.ok || !json.html) {
+      return { ok: false, error: json.error || `Apps Script CGM proxy HTTP ${res.status}.` };
+    }
+    return parseHtmlResult(json.html);
+  } catch (err) {
+    const msg =
+      err instanceof Error && err.name === "AbortError"
+        ? "Apps Script CGM proxy timed out."
+        : err instanceof Error
+          ? err.message
+          : "Apps Script CGM proxy failed.";
+    return { ok: false, error: msg };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function fetchCgmPassDetails(
   rawUrl: string,
   fetchImpl: typeof fetch = fetch
@@ -97,8 +157,9 @@ export async function fetchCgmPassDetails(
     return { ok: false, error: "Only official https://cgmatr.ncode.in/RoyaltyPass/ URLs are supported." };
   }
 
+  let directError = "fetch failed";
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 6000);
   try {
     const res = await fetchImpl(validUrl.toString(), {
       method: "GET",
@@ -112,30 +173,28 @@ export async function fetchCgmPassDetails(
       signal: controller.signal,
     });
 
-    if (!res.ok) {
-      return { ok: false, error: `CGM portal returned HTTP ${res.status}.` };
+    if (res.ok) {
+      const html = await res.text();
+      return parseHtmlResult(html);
     }
-
-    const html = await res.text();
-    if (/captcha|recaptcha|turnstile|verify you are human/i.test(html)) {
-      return { ok: false, error: "CGM portal requested CAPTCHA verification." };
-    }
-
-    const details = parseCgmPassDetailHtml(html);
-    if (!details.passNo && !details.vehicleNo && details.weightMt === null) {
-      return { ok: false, error: "Could not find pass details on the CGM page." };
-    }
-
-    return { ok: true, details };
+    directError = `CGM portal returned HTTP ${res.status}.`;
   } catch (err) {
-    const msg =
+    directError =
       err instanceof Error && err.name === "AbortError"
         ? "CGM portal timed out."
         : err instanceof Error
           ? err.message
           : "Failed to fetch CGM pass details.";
-    return { ok: false, error: msg };
   } finally {
     clearTimeout(timeout);
   }
+
+  // Fallback via Google Apps Script UrlFetchApp (bypasses Vercel/AWS egress blocks to Indian govt sites)
+  if (process.env.GOOGLE_APPS_SCRIPT_URL?.trim() && process.env.GOOGLE_APPS_SCRIPT_SECRET?.trim()) {
+    const proxyRes = await fetchCgmViaAppsScript(validUrl.toString(), fetchImpl);
+    if (proxyRes.ok) return proxyRes;
+    return { ok: false, error: `${directError} (proxy: ${proxyRes.error})` };
+  }
+
+  return { ok: false, error: directError };
 }

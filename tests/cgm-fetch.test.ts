@@ -56,4 +56,37 @@ describe("CGM ATR Royalty Pass HTML parser & SSRF guard", () => {
       expect(res2.error).toMatch(/CAPTCHA/i);
     }
   });
+
+  it("falls back to Google Apps Script cgm_fetch when direct fetch fails", async () => {
+    const prevUrl = process.env.GOOGLE_APPS_SCRIPT_URL;
+    const prevSec = process.env.GOOGLE_APPS_SCRIPT_SECRET;
+    process.env.GOOGLE_APPS_SCRIPT_URL = "https://script.google.com/macros/s/test/exec";
+    process.env.GOOGLE_APPS_SCRIPT_SECRET = "secret-1234";
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("fetch failed"))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ok: true, status: 200, html: SAMPLE_HTML }), {
+            status: 200,
+          })
+        );
+      const res = await fetchCgmPassDetails(
+        "https://cgmatr.ncode.in/RoyaltyPass/Dashboard/PassDetail?strId=mock",
+        fetchMock
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.details.passNo).toBe("QP21000931305500000036");
+        expect(res.details.vehicleNo).toBe("GJ13TA1177");
+        expect(res.details.weightMt).toBe(22);
+      }
+    } finally {
+      if (prevUrl === undefined) delete process.env.GOOGLE_APPS_SCRIPT_URL;
+      else process.env.GOOGLE_APPS_SCRIPT_URL = prevUrl;
+      if (prevSec === undefined) delete process.env.GOOGLE_APPS_SCRIPT_SECRET;
+      else process.env.GOOGLE_APPS_SCRIPT_SECRET = prevSec;
+    }
+  });
 });
