@@ -175,42 +175,42 @@ export function QrScannerView({
             purchaser?: string | null;
           };
         };
-        if (res.ok && data.ok && data.details && !lockedRef.current) {
-          const d = data.details;
-          const mergedPass = d.passNo || baseInspection.verifiedPassNo;
-          if (mergedPass) {
-            const notes = [...baseInspection.inspectionNotes];
-            notes.push(
-              `CGM live fetch: ${mergedPass}${d.vehicleNo ? ` · ${d.vehicleNo}` : ""}${d.weightMt !== null ? ` · ${d.weightMt} MT` : ""}`
-            );
-            const enriched: QrInspectionResult = {
-              ...baseInspection,
-              primaryKind: "cgm_verification_url",
-              verifiedPassNo: mergedPass,
-              verificationUrl: url,
-              reliableFields: {
-                passNo: mergedPass,
-                ...(d.vehicleNo ? { vehicleNo: d.vehicleNo } : {}),
-                ...(d.weightMt !== null ? { weightMt: d.weightMt } : {}),
-                ...(d.issuedDate ? { issuedDate: d.issuedDate } : {}),
-              },
-              inspectionNotes: notes,
-            };
-            const snap = grabSnapshotDataUrl();
-            lockWithInspection(enriched, snap);
-            return;
-          }
-        }
-        if (!lockedRef.current) {
+        if (!res.ok || !data.ok || !data.details) {
           setCgmError(
-            `${data.error || `CGM HTTP ${res.status}`} — aim lower-right for GeoMine QR (QP...)`
+            `${data.error || `CGM HTTP ${res.status}`} — tap Reset or scan bottom-right QR`
           );
+          return;
         }
+
+        const d = data.details;
+        const mergedPass = d.passNo || baseInspection.verifiedPassNo;
+        if (!mergedPass) {
+          setCgmError("CGM page opened but Pass No was not found — tap Reset or scan bottom-right QR");
+          return;
+        }
+
+        const notes = [...baseInspection.inspectionNotes];
+        notes.push(
+          `CGM live fetch: ${mergedPass}${d.vehicleNo ? ` · ${d.vehicleNo}` : ""}${d.weightMt !== null ? ` · ${d.weightMt} MT` : ""}`
+        );
+        const enriched: QrInspectionResult = {
+          ...baseInspection,
+          primaryKind: "cgm_verification_url",
+          verifiedPassNo: mergedPass,
+          verificationUrl: url,
+          reliableFields: {
+            passNo: mergedPass,
+            ...(d.vehicleNo ? { vehicleNo: d.vehicleNo } : {}),
+            ...(d.weightMt !== null ? { weightMt: d.weightMt } : {}),
+            ...(d.issuedDate ? { issuedDate: d.issuedDate } : {}),
+          },
+          inspectionNotes: notes,
+        };
+        const snap = grabSnapshotDataUrl();
+        lockWithInspection(enriched, snap);
       } catch (err) {
-        if (!lockedRef.current) {
-          const msg = err instanceof Error ? err.message : "Network error";
-          setCgmError(`CGM unreachable (${msg}) — aim lower-right for GeoMine QR (QP...)`);
-        }
+        const msg = err instanceof Error ? err.message : "Network error";
+        setCgmError(`CGM unreachable (${msg}) — tap Reset or scan bottom-right QR`);
       } finally {
         setIsFetchingCgm(false);
       }
@@ -459,7 +459,7 @@ export function QrScannerView({
       : cgmError
         ? cgmError
         : cgmLinkDetected
-          ? "CGM URL detected — aim slightly lower-right for GeoMine QR (QP...)"
+          ? "CGM URL detected — tap Shutter or Reset to scan again"
           : quality.hintCode === "ready"
             ? "QR zone clear — auto-scanning Royalty Pass..."
             : quality.hintMessage;
@@ -669,17 +669,15 @@ export function QrScannerView({
             </button>
 
             {quickMode ? (
-              <span
-                style={{
-                  fontSize: "0.72rem",
-                  color: "#94A3B8",
-                  fontWeight: 600,
-                  minWidth: 84,
-                  textAlign: "right",
-                }}
+              <button
+                type="button"
+                className="ctrl-pill"
+                disabled={isFallbackDecoding || isFetchingCgm}
+                onClick={resetQuickScan}
               >
-                Detect &amp; Add
-              </span>
+                <QrCode size={16} />
+                <span>Reset</span>
+              </button>
             ) : (
               <button
                 type="button"
