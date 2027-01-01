@@ -53,6 +53,7 @@ export function QrScannerView({
   const lockedRef = useRef(false);
   const seenHintsRef = useRef<Set<string>>(new Set());
   const cgmAttemptedUrlsRef = useRef<Set<string>>(new Set());
+  const cooldownUntilRef = useRef(0);
 
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [torchSupported, setTorchSupported] = useState(false);
@@ -135,6 +136,7 @@ export function QrScannerView({
     setScanError(null);
     seenHintsRef.current.clear();
     cgmAttemptedUrlsRef.current.clear();
+    cooldownUntilRef.current = Date.now() + 1500;
     lockedRef.current = false;
   }, []);
 
@@ -306,6 +308,7 @@ export function QrScannerView({
     let busy = false;
     const timer = window.setInterval(async () => {
       if (busy || lockedRef.current || isFallbackDecoding || cameraError) return;
+      if (Date.now() < cooldownUntilRef.current) return;
       const video = videoRef.current;
       if (!video || video.readyState < 2 || video.videoWidth === 0) return;
 
