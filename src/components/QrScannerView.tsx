@@ -45,6 +45,7 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
   const [isFallbackDecoding, setIsFallbackDecoding] = useState(false);
   const [cgmLinkDetected, setCgmLinkDetected] = useState(false);
   const [isFetchingCgm, setIsFetchingCgm] = useState(false);
+  const [cgmError, setCgmError] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [quality, setQuality] = useState<FrameQualityMetrics>({
     brightness: 120,
@@ -102,6 +103,7 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
       cgmAttemptedUrlsRef.current.add(url);
       setCgmLinkDetected(true);
       setIsFetchingCgm(true);
+      setCgmError(null);
       try {
         const res = await fetch("/api/cgm-lookup", {
           method: "POST",
@@ -114,6 +116,7 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
         }
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
+          error?: string;
           details?: {
             passNo: string | null;
             vehicleNo: string | null;
@@ -146,10 +149,19 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
             };
             const snap = grabSnapshotDataUrl();
             lockWithInspection(enriched, snap);
+            return;
           }
         }
-      } catch {
-        // Offline or CGM timeout — keep scanning for bottom-right GeoMine QR
+        if (!lockedRef.current) {
+          setCgmError(
+            `${data.error || `CGM HTTP ${res.status}`} — aim lower-right for GeoMine QR (QP...)`
+          );
+        }
+      } catch (err) {
+        if (!lockedRef.current) {
+          const msg = err instanceof Error ? err.message : "Network error";
+          setCgmError(`CGM unreachable (${msg}) — aim lower-right for GeoMine QR (QP...)`);
+        }
       } finally {
         setIsFetchingCgm(false);
       }
@@ -394,17 +406,19 @@ export function QrScannerView({ onQrLocked, onUnauthorized }: QrScannerViewProps
     ? scanError
     : isFetchingCgm
       ? "CGM QR detected — fetching Pass No, Truck No & Tons..."
-      : cgmLinkDetected
-        ? "CGM URL detected — aim slightly lower-right for GeoMine QR (QP...)"
-        : quality.hintCode === "ready"
-          ? "QR zone clear — auto-scanning Royalty Pass..."
-          : quality.hintMessage;
+      : cgmError
+        ? cgmError
+        : cgmLinkDetected
+          ? "CGM URL detected — aim slightly lower-right for GeoMine QR (QP...)"
+          : quality.hintCode === "ready"
+            ? "QR zone clear — auto-scanning Royalty Pass..."
+            : quality.hintMessage;
 
   const bannerMode = scanError
     ? "error"
     : isFetchingCgm
       ? "ready"
-      : cgmLinkDetected
+      : cgmError || cgmLinkDetected
         ? "warn"
         : quality.isReadyToCapture
           ? "ready"
